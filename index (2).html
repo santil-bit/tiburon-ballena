@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Un tiburón ballena para ti</title>
+<meta name="claude:search" content="Un tiburón ballena en 3D que nada en mar abierto sobre un arrecife. Se puede arrastrar para verlo desde otros ángulos y tocar para que gire y acelere. Es una tarjeta interactiva del océano.">
+<style>
+html,body{margin:0;height:100%;overflow:hidden}
+body{background:linear-gradient(#3d8fb0,#0d4a6e 40%,#031a30)}
+canvas{display:block;touch-action:none;cursor:grab}
+p{position:fixed;left:16px;right:16px;margin:0;text-align:center;color:#e8f4f8;font-family:Georgia,serif;pointer-events:none;text-shadow:0 1px 8px #001422}
+#msg{top:calc(20px + env(safe-area-inset-top,0px));font-size:clamp(20px,5vw,30px);font-style:italic}
+#ayuda{bottom:calc(10px + env(safe-area-inset-bottom,0px));font-size:14px}
+</style>
+</head>
+<body>
+<button id="musica" style="position:fixed;right:12px;bottom:calc(52px + env(safe-area-inset-bottom,0px));padding:10px 16px;border:1px solid #bfe9ff88;border-radius:24px;background:#032238aa;color:#e8f4f8;font:15px Georgia,serif;cursor:pointer">Activar música</button>
+<p id="ayuda">Toca al tiburón o el agua, mantén presionado o arrastra.</p>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const T = THREE, R = new T.WebGLRenderer({antialias:true, alpha:true});
+R.setPixelRatio(Math.min(devicePixelRatio,2));
+document.body.appendChild(R.domElement);
+const escena = new T.Scene(), cam = new T.PerspectiveCamera(40,1,.1,200);
+escena.fog = new T.FogExp2(0x0b4060, .022);
+escena.add(new T.HemisphereLight(0xbfe9ff, 0x123044, .95));
+const sol = new T.DirectionalLight(0xdff6ff, .8); sol.position.set(3,10,4); escena.add(sol);
+function medir(){ R.setSize(innerWidth,innerHeight); cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix(); }
+addEventListener("resize", medir); medir();
+
+// ---------- piel ----------
+let semilla = 5; const az = () => (semilla = semilla*16807 % 2147483647) / 2147483647;
+function piel(vientre){
+  const c = document.createElement("canvas"); c.width = 2048; c.height = 1024;
+  const g = c.getContext("2d"), f = g.createLinearGradient(0,0,0,1024);
+  const tonos = vientre ? [[0,"#4a6070"],[.25,"#24384a"],[.5,"#4a6070"],[.6,"#c9d4d6"],[.75,"#e8eeec"],[.9,"#c9d4d6"],[1,"#4a6070"]] : [[0,"#344b5e"],[1,"#344b5e"]];
+  tonos.forEach(t => f.addColorStop(...t)); g.fillStyle = f; g.fillRect(0,0,2048,1024);
+  for(let i=0;i<9000;i++){ g.fillStyle = az()<.5 ? "#ffffff0c" : "#00000012"; g.fillRect(az()*2048, az()*1024, 2+az()*7, 2+az()*5); }
+  const oculto = y => vientre && y > 590 && y < 950;
+  for(let x=0;x<2048;x+=62){                       // barras pálidas
+    if(x > 1600) continue;
+    for(let y=0;y<1024;y+=14) if(!oculto(y)){ g.fillStyle = "#b5ccd433"; g.fillRect(x+az()*9, y, 7, 13); }
+  }
+  for(let x=0;x<2048;x+=31) for(let y=0;y<1024;y+=36){
+    const cabeza = x > 1700;                        // pecas finas en la cabeza
+    for(let k=0;k<(cabeza?3:1);k++){
+      const px = x+az()*(cabeza?30:12)+((x/31)%2?8:0), py = y+az()*(cabeza?34:14);
+      if(oculto(py) || (!cabeza && (x/31)%2===0)) continue;
+      g.fillStyle = "rgba(214,232,234," + (.55+az()*.4) + ")";
+      g.beginPath(); g.ellipse(px, py, cabeza?3+az()*2:6+az()*5, cabeza?4:7+az()*4, 0, 0, 7); g.fill();
+    }
+  }
+  const t = new T.CanvasTexture(c); t.flipY = false; t.anisotropy = 8; return t;
+}
+const matCuerpo = new T.MeshStandardMaterial({map:piel(true), roughness:.55, metalness:.08, side:T.DoubleSide});
+const matAleta = new T.MeshStandardMaterial({map:piel(false), roughness:.6, side:T.DoubleSide});
+
+// ---------- cuerpo ----------
+const tiburon = new T.Group(); escena.add(tiburon);
+const partes = [];
+function malla(nu, nv, punto, mat){
+  const g = new T.PlaneGeometry(1,1,nu,nv), p = g.attributes.position, uv = g.attributes.uv;
+  for(let i=0;i<p.count;i++){
+    const u = uv.getX(i), v = uv.getY(i), [x,y,z,tu,tv] = punto(u,v);
+    p.setXYZ(i,x,y,z); uv.setXY(i, tu===undefined?u:tu, tv===undefined?v:tv);
+  }
+  g.computeVertexNormals();
+  const m = new T.Mesh(g, mat); tiburon.add(m); partes.push({g, base:p.array.slice()}); return m;
+}
+// x, medio ancho, medio alto, altura del centro
+const E = [[-5,.09,.14,.05],[-4.2,.17,.24,.02],[-3,.42,.48,0],[-1.5,.82,.82,0],[0,1.08,.98,0],[1.5,1.15,.95,0],[2.8,1.1,.76,-.02],[3.9,1.02,.55,-.06],[4.55,.92,.36,-.1],[4.85,.7,.2,-.12],[4.95,.01,.01,-.12]];
+function seccion(x){
+  let i = 0; while(i < E.length-2 && x > E[i+1][0]) i++;
+  const a = E[Math.max(0,i-1)], b = E[i], c = E[i+1], d = E[Math.min(E.length-1,i+2)];
+  const t = (x-b[0])/(c[0]-b[0]);
+  return [1,2,3].map(k => b[k] + (c[k]-b[k])*t*t*(3-2*t));
+}
+malla(140, 64, (u,v) => {
+  const x = -5 + 9.95*u, [w,h,y] = seccion(x), a = v*Math.PI*2;
+  const plano = x > 2 ? Math.max(.65, 1-(x-2)*.18) : 1;       // cabeza aplanada
+  const forma = q => Math.sign(q)*Math.pow(Math.abs(q), plano);
+  return [x, y + h*forma(Math.sin(a)), w*forma(Math.cos(a))];
+}, matCuerpo);
+
+// aleta: borde delantero y trasero definidos por 3 puntos (base, medio, punta)
+function aleta(d, tr){
+  const curva = p => new T.QuadraticBezierCurve3(...p.map(q => new T.Vector3(...q)));
+  const A = curva(d), B = curva(tr);
+  malla(20, 8, (u,v) => { const p = A.getPoint(u).lerp(B.getPoint(u), v); return [p.x,p.y,p.z, u*.5+p.x*.03, v*.4]; }, matAleta);
+}
+aleta([[-.2,.9,0],[-.8,2,0],[-1.7,2.3,0]], [[-1.9,.7,0],[-1.65,1.4,0],[-1.75,2.28,0]]);      // dorsal
+aleta([[-3,.4,0],[-3.3,.75,0],[-3.65,.82,0]], [[-3.6,.3,0],[-3.55,.55,0],[-3.67,.81,0]]);
+aleta([[-4.7,.1,0],[-5.4,1.5,0],[-6.9,2.7,0]], [[-5.2,0,0],[-5.7,.9,0],[-6.95,2.68,0]]);     // cola arriba
+aleta([[-4.7,-.05,0],[-5.2,-.8,0],[-6.1,-1.45,0]], [[-5.2,0,0],[-5.4,-.5,0],[-6.12,-1.44,0]]);
+for(const s of [-1,1]){
+  aleta([[2.2,-.35,s*.9],[1.4,-.7,s*2.3],[-.3,-1.2,s*3.2]], [[.7,-.45,s*.9],[.4,-.7,s*1.7],[-.4,-1.2,s*3.18]]);  // pectorales
+  aleta([[-1.8,-.55,s*.45],[-2.2,-.85,s*.85],[-2.7,-1,s*1]], [[-2.5,-.45,s*.35],[-2.4,-.65,s*.55],[-2.72,-.99,s*.99]]);
+}
+const negro = new T.MeshStandardMaterial({color:0x05090d, roughness:.15});
+function detalle(puntos, radio, mat){
+  const m = new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(puntos), 40, radio, 6), mat);
+  tiburon.add(m); partes.push({g:m.geometry, base:m.geometry.attributes.position.array.slice()});
+}
+function sobre(x, a, extra=1.01){ const [w,h,y] = seccion(x), p = x>2?Math.max(.65,1-(x-2)*.18):1, f = q => Math.sign(q)*Math.pow(Math.abs(q),p); return new T.Vector3(x, y+h*f(Math.sin(a))*extra, w*f(Math.cos(a))*extra); }
+const boca = []; for(let i=-10;i<=10;i++){ const k = i/10; boca.push(new T.Vector3(4.88-.38*k*k*k*k, -.14+.02*k*k, k*.86)); }
+detalle(boca, .035, negro);
+for(const s of [0,1]){
+  const lado = a => s ? Math.PI-a : a;
+  const ojo = new T.SphereGeometry(.09,16,12), p = sobre(4.35, lado(.12)); ojo.translate(p.x,p.y,p.z);
+  const m = new T.Mesh(ojo, negro); tiburon.add(m); partes.push({g:ojo, base:ojo.attributes.position.array.slice()});
+  for(let k=0;k<5;k++){ const x = 2.9-k*.22; detalle([sobre(x,lado(.35)), sobre(x-.08,lado(0)), sobre(x-.05,lado(-.4))], .018, negro); }
+}
+
+// ---------- mar ----------
+const coral = [0x8f4f52,0x9a6a44,0x5d4a72,0x2f6b60].map(c => new T.MeshStandardMaterial({color:c, roughness:.9}));
+const cil = new T.CylinderGeometry(.6,1,1,6); cil.translate(0,.5,0);
+function rama(padre, largo, r, n, mat){
+  const m = new T.Mesh(cil, mat); m.scale.set(r,largo,r); padre.add(m);
+  if(n) for(let i=0;i<3;i++){
+    const g = new T.Group(); g.position.copy(padre === m ? padre.position : new T.Vector3(0,largo,0));
+    g.rotation.set((az()-.5)*1.6, az()*6, (az()-.5)*1.6); padre.add(g); rama(g, largo*.75, r*.62, n-1, mat);
+  }
+}
+for(let i=0;i<34;i++){ const g = new T.Group(); g.position.set((az()-.5)*36, -7.5, (az()-.65)*24); escena.add(g); rama(g, .6+az()*.8, .15+az()*.12, 2, coral[i%4]); }
+const suelo = new T.Mesh(new T.PlaneGeometry(200,200), new T.MeshStandardMaterial({color:0x55706a, roughness:1}));
+suelo.rotation.x = -Math.PI/2; suelo.position.y = -7.5; escena.add(suelo);
+function particulas(n, tam, color){
+  const p = new Float32Array(n*3); for(let i=0;i<p.length;i++) p[i] = (az()-.5)*34;
+  const g = new T.BufferGeometry(); g.setAttribute("position", new T.BufferAttribute(p,3));
+  const o = new T.Points(g, new T.PointsMaterial({color, size:tam, transparent:true, opacity:.55})); escena.add(o); return o;
+}
+const nieve = particulas(900, .05, 0xcfeeff);
+
+// ---------- interacción ----------
+let giro = .65, alto = .22, antesX, antesY, movido = 0, prisa = 0, n = 0;
+let pulsado = false, inicio = 0, vel = 0, vuelta = 0;
+const rayo = new T.Raycaster(), burbujas = [];
+const matBurbuja = new T.MeshBasicMaterial({color:0xcff4ff, transparent:true, opacity:.4}), esfera = new T.SphereGeometry(1,8,6);
+function burbuja(pos){
+  const b = new T.Mesh(esfera, matBurbuja); b.position.copy(pos);
+  b.position.x += Math.random()-.5; b.position.z += Math.random()-.5; b.scale.setScalar(.04+Math.random()*.12);
+  escena.add(b); burbujas.push({m:b, vida:3});
+}
+const lineas = new Float32Array(220*6), origen = Array.from({length:220}, () => [(az()-.5)*34, (az()-.5)*11, (az()-.5)*14]);
+const gl = new T.BufferGeometry(); gl.setAttribute("position", new T.BufferAttribute(lineas,3));
+const corriente = new T.LineSegments(gl, new T.LineBasicMaterial({color:0xd6f6ff, transparent:true, opacity:0}));
+corriente.frustumCulled = false; escena.add(corriente);
+
+// sonido de mar y notas suaves, generados en el momento
+let audio, olas, sonando = false;
+document.getElementById("musica").onclick = e => {
+  if(!audio){
+    audio = new (window.AudioContext || window.webkitAudioContext)();
+    const buf = audio.createBuffer(1, audio.sampleRate*4, audio.sampleRate), d = buf.getChannelData(0);
+    for(let i=0;i<d.length;i++) d[i] = Math.random()*2-1;
+    const ruido = audio.createBufferSource(), filtro = audio.createBiquadFilter(); olas = audio.createGain();
+    ruido.buffer = buf; ruido.loop = true; filtro.frequency.value = 350; olas.gain.value = .06;
+    ruido.connect(filtro); filtro.connect(olas); olas.connect(audio.destination); ruido.start();
+    let paso = 0; const notas = [262,330,392,494,440,392,330,294];
+    setInterval(() => {
+      if(!sonando) return;
+      const o = audio.createOscillator(), v = audio.createGain(), ya = audio.currentTime;
+      o.frequency.value = notas[paso++ % notas.length];
+      v.gain.setValueAtTime(0,ya); v.gain.linearRampToValueAtTime(.09,ya+.3); v.gain.exponentialRampToValueAtTime(.001,ya+3.5);
+      o.connect(v); v.connect(audio.destination); o.start(); o.stop(ya+3.6);
+    }, 1400);
+  }
+  sonando = !sonando; sonando ? audio.resume() : audio.suspend();
+  e.target.textContent = sonando ? "Pausar música" : "Activar música";
+};
+R.domElement.addEventListener("pointerdown", e => { antesX = e.clientX; antesY = e.clientY; movido = 0; pulsado = true; inicio = performance.now(); R.domElement.setPointerCapture(e.pointerId); });
+R.domElement.addEventListener("pointermove", e => {
+  if(!e.buttons) return;
+  const dx = e.clientX-antesX, dy = e.clientY-antesY; antesX = e.clientX; antesY = e.clientY;
+  movido += Math.abs(dx)+Math.abs(dy); giro -= dx*.008; alto = Math.max(-.35, Math.min(1.1, alto+dy*.006));
+});
+R.domElement.addEventListener("pointercancel", () => pulsado = false);
+R.domElement.addEventListener("pointerup", e => {
+  pulsado = false;
+  if(movido >= 8 || performance.now()-inicio > 300) return;
+  rayo.setFromCamera(new T.Vector2(e.clientX/innerWidth*2-1, 1-e.clientY/innerHeight*2), cam);
+  if(rayo.intersectObjects(tiburon.children).length){          // tocar al tiburón: giro y mensaje
+    if(vuelta <= 0) vuelta = 1;
+    prisa = 3;
+    for(let i=0;i<30;i++) burbuja(tiburon.localToWorld(new T.Vector3((Math.random()-.5)*6, 0, 0)));
+  } else {                                                      // tocar el agua: burbujas
+    const p = rayo.ray.at(cam.position.length(), new T.Vector3());
+    for(let i=0;i<14;i++) burbuja(p);
+    meta.set(T.MathUtils.clamp(p.x,-9,9), T.MathUtils.clamp(p.y,-2,3.5), T.MathUtils.clamp(p.z,-7,7));
+  }
+});
+
+// ---------- peces, medusas y algas ----------
+tiburon.rotation.order = "YZX";
+const meta = new T.Vector3(5,0,2), mira = new T.Vector3();
+let rumbo = 0;
+function nuevaMeta(){ meta.set((Math.random()-.5)*14, Math.random()*4-1.5, (Math.random()-.5)*10); }
+
+const gPez = new T.SphereGeometry(1,10,8); gPez.scale(.24,.1,.055);
+const gCola = new T.ConeGeometry(.1,.18,3); gCola.rotateZ(-Math.PI/2); gCola.scale(1,1,.2); gCola.translate(-.3,0,0);
+const cardumenes = [0xf2b63d,0x6fd0e8,0xf07b62].map((color,k) => {
+  const mat = new T.MeshStandardMaterial({color, roughness:.4, emissive:color, emissiveIntensity:.15});
+  const a = new T.InstancedMesh(gPez,mat,45), b = new T.InstancedMesh(gCola,mat,45);
+  a.frustumCulled = b.frustumCulled = false; escena.add(a,b);
+  return {a, b, k, peces:Array.from({length:45}, () => ({d:new T.Vector3((az()-.5)*3.5,(az()-.5)*1.8,(az()-.5)*3), f:az()*6, huida:new T.Vector3()}))};
+});
+const molde = new T.Object3D();
+function moverPeces(t, dt){
+  for(const c of cardumenes){
+    const r = 7 + c.k*2.2, v = (c.k%2 ? -1 : 1)*(.16 + c.k*.03), a = t*v + c.k*2.1;
+    c.peces.forEach((p,i) => {
+      molde.position.set(Math.cos(a)*r, -1.5 + c.k*2 + Math.sin(t*.7+p.f)*.25, Math.sin(a)*r*.7).add(p.d);
+      const lejos = molde.position.clone().add(p.huida).sub(tiburon.position), d = lejos.length();
+      if(d < 4.5) p.huida.addScaledVector(lejos.normalize(), (4.5-d)*dt*3);     // escapan del tiburón
+      p.huida.multiplyScalar(1 - dt*.8);
+      molde.position.add(p.huida);
+      molde.rotation.y = Math.atan2(-Math.cos(a)*.7*v, -Math.sin(a)*v) + Math.sin(t*9+p.f)*.15;
+      molde.updateMatrix(); c.a.setMatrixAt(i, molde.matrix); c.b.setMatrixAt(i, molde.matrix);
+    });
+    c.a.instanceMatrix.needsUpdate = c.b.instanceMatrix.needsUpdate = true;
+  }
+}
+
+const gCampana = new T.SphereGeometry(.45,16,8,0,Math.PI*2,0,Math.PI/2);
+const matMedusa = new T.MeshStandardMaterial({color:0xf3b8e8, emissive:0x7a3d78, transparent:true, opacity:.55, side:T.DoubleSide});
+const medusas = Array.from({length:7}, () => {
+  const g = new T.Group(); g.add(new T.Mesh(gCampana, matMedusa));
+  for(let i=0;i<6;i++){
+    const a = i*Math.PI/3, pts = [0,1,2,3].map(j => new T.Vector3(Math.cos(a)*.3+Math.sin(j*2+i)*.08, -j*.35, Math.sin(a)*.3));
+    g.add(new T.Line(new T.BufferGeometry().setFromPoints(pts), new T.LineBasicMaterial({color:0xf3b8e8, transparent:true, opacity:.5})));
+  }
+  g.position.set((az()-.5)*28, az()*9-3, -az()*10-3); g.scale.setScalar(.6+az()*.7); escena.add(g); return g;
+});
+
+const gAlga = new T.PlaneGeometry(.22,1,1,8); gAlga.translate(0,.5,0);
+const matAlga = new T.MeshStandardMaterial({color:0x2f7d55, side:T.DoubleSide, roughness:.8});
+const algas = Array.from({length:90}, () => {
+  const m = new T.Mesh(gAlga, matAlga); m.position.set((az()-.5)*40, -7.5, (az()-.6)*26);
+  m.scale.y = 1+az()*2.8; m.rotation.y = az()*3; escena.add(m); return m;
+});
+
+const reloj = new T.Clock(); let fase = 0, t = 0;
+(function cuadro(){
+  requestAnimationFrame(cuadro);
+  const dt = Math.min(reloj.getDelta(), .05); t += dt; prisa = Math.max(0, prisa-dt);
+  const turbo = (pulsado && movido < 8 && performance.now()-inicio > 300) || prisa > 0;
+  vel += ((turbo ? 1 : 0) - vel)*Math.min(1, dt*2.5);
+  fase += dt*(1.7 + vel*3.5);
+  origen.forEach((o,i) => {                         // la corriente
+    o[0] -= dt*(4 + vel*22); if(o[0] < -17) o[0] += 34;
+    lineas.set([o[0],o[1],o[2], o[0]+.3+vel*2.6,o[1],o[2]], i*6);
+  });
+  gl.attributes.position.needsUpdate = true; corriente.material.opacity = vel*.55;
+  if(olas) olas.gain.value = .06 + vel*.2;
+  for(let i=burbujas.length-1;i>=0;i--){
+    const b = burbujas[i]; b.vida -= dt; b.m.position.y += dt*1.5; 
+    if(b.vida <= 0){ escena.remove(b.m); burbujas.splice(i,1); }
+  }
+  if(turbo && Math.random() < .4) burbuja(tiburon.localToWorld(new T.Vector3(-6, 0, 0)));
+  vuelta = Math.max(0, vuelta - dt*.55);
+  tiburon.rotation.x = vuelta > 0 ? (1-vuelta)*Math.PI*2 : 0;
+  for(const {g,base} of partes){
+    const p = g.attributes.position;
+    for(let i=0;i<p.count;i++){
+      const x = base[i*3], s = Math.max(0, (4-x)/10);
+      p.setZ(i, base[i*3+2] + Math.sin(fase + x*.55)*1.1*s*s);
+    }
+    p.needsUpdate = true; g.computeVertexNormals();
+  }
+  if(tiburon.position.distanceTo(meta) < 2.5) nuevaMeta();
+  const hacia = meta.clone().sub(tiburon.position), rapidez = 1.3 + vel*3;
+  let giroT = Math.atan2(-hacia.z, hacia.x) - rumbo;
+  giroT = Math.atan2(Math.sin(giroT), Math.cos(giroT));
+  rumbo += T.MathUtils.clamp(giroT, -1, 1)*dt*(.3 + rapidez*.25);
+  tiburon.position.x += Math.cos(rumbo)*rapidez*dt;
+  tiburon.position.z -= Math.sin(rumbo)*rapidez*dt;
+  tiburon.position.y += T.MathUtils.clamp(hacia.y, -1, 1)*dt*.6;
+  tiburon.rotation.y = rumbo;
+  tiburon.rotation.z = T.MathUtils.clamp(hacia.y*.08, -.2, .2);
+  corriente.position.copy(tiburon.position); corriente.rotation.y = rumbo;
+  moverPeces(t, dt);
+  medusas.forEach((m,i) => { m.position.y += Math.sin(t*1.5+i)*dt*.3; m.children[0].scale.y = 1 + Math.sin(t*3+i)*.2; });
+  algas.forEach((m,i) => m.rotation.z = Math.sin(t*1.2+i)*.18);
+  const q = nieve.geometry.attributes.position;
+  for(let i=0;i<q.count;i++){ let x = q.getX(i) - dt*(.8+vel*14); if(x < -17) x += 34; q.setX(i,x); }
+  q.needsUpdate = true;
+  const d = Math.max(20, 17/cam.aspect);
+  cam.position.set(Math.sin(giro)*Math.cos(alto)*d, Math.sin(alto)*d, Math.cos(giro)*Math.cos(alto)*d);
+  mira.lerp(tiburon.position.clone().multiplyScalar(.6), Math.min(1, dt*1.5)); cam.position.add(mira); cam.lookAt(mira); R.render(escena, cam);
+})();
+</script>
+</body>
+</html>
